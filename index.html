@@ -1819,8 +1819,21 @@ body.light-mode .kpi-ripple {
   -webkit-mask-image: radial-gradient(circle, #000 62%, rgba(0,0,0,0.45) 82%, transparent 96%) !important;
   mask-image: radial-gradient(circle, #000 62%, rgba(0,0,0,0.45) 82%, transparent 96%) !important;
 }
+#builderModalBackdrop {
+  overscroll-behavior: contain !important;
+  touch-action: pan-y !important;
+}
 #builderModalSheet {
+  max-height: 88dvh !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain !important;
+  -webkit-overflow-scrolling: touch !important;
   transition: height 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+body.modal-open-lock {
+  overflow: hidden !important;
+  position: fixed !important;
+  width: 100% !important;
 }
 .cal-expand-group {
   display: flex;
@@ -2457,13 +2470,13 @@ button.del,
     <div class="row">
       <div class="col"><input type="date" id="edDate"></div>
       <div class="col">
-        <select id="edType">
+        <select id="edType" onchange="const m=document.getElementById('edMealType');if(m){if(this.value==='Exercise'){m.value='—';m.disabled=true;m.style.opacity='0.55';}else{if(m.value==='—')m.value='Breakfast';m.disabled=false;m.style.opacity='1';}}" style="width:100%;height:40px;min-height:40px;padding:6px 10px;border-radius:12px;border:1px solid var(--border);background:var(--panel2);color:var(--text);font-size:13px;font-weight:400;">
           <option value="Food">Food</option>
           <option value="Exercise">Exercise</option>
         </select>
       </div>
       <div class="col">
-        <select id="edMealType">
+        <select id="edMealType" style="width:100%;height:40px;min-height:40px;padding:6px 10px;border-radius:12px;border:1px solid var(--border);background:var(--panel2);color:var(--text);font-size:13px;font-weight:400;">
           <option value="Breakfast">Breakfast</option>
           <option value="Lunch">Lunch</option>
           <option value="Dinner">Dinner</option>
@@ -2473,7 +2486,7 @@ button.del,
       </div>
     </div>
     <div class="row"><div class="col"><input id="edItem" placeholder="Title"></div></div>
-    <div class="row"><div class="col"><div id="editItemsManager" style="margin:8px 0;"></div><input id="edIng"placeholder="Full Details"></div></div>
+    <div class="row"><div class="col"><div id="editItemsManager" style="margin:8px 0;"></div><input id="edIng" placeholder="Full Details"></div></div>
     <div class="row"><div class="col"><input type="number" id="edCal" placeholder="Calories"></div><div class="col"><input type="number" id="edProt" placeholder="Protein (g)"></div></div>
     <div class="row"><div class="col"><input type="number" step="0.1" id="edSat" placeholder="Sat Fat (g)"></div><div class="col"><input type="number" step="0.1" id="edTrans" placeholder="Trans Fat (g)"></div><div class="col"><input type="number" id="edChol" placeholder="Cholesterol (mg)"></div></div>
     <button class="btn" onclick="saveEditedEntry()">Save Changes</button>
@@ -4349,6 +4362,9 @@ async function confirmReceiptToDaily() {
   draw();
   if (typeof playBuilderCheckAnimation === 'function') {
     playBuilderCheckAnimation(e.Type === 'Exercise' ? 'Workout Logged!' : 'Meal Logged!');
+    setTimeout(() => {
+      if (typeof closeBuilderModal === 'function') closeBuilderModal();
+    }, 950);
   }
   if (googleAccessToken && userSpreadsheetId) {
     await appendSheetRow('DailyLog', [e.Date, e.Type, e.MealType, e.Item, e.Ingredients, e.Calories, e.Protein, e.SatFat||0, e.TransFat||0, e.Cholesterol||0]);
@@ -9018,8 +9034,10 @@ if (typeof origGoResetReports === 'function') {
       return;
     }
 
-    // 2. Native Android APK Flow (1-Tap Credential Manager Account Picker)
-    if (statusEl) statusEl.textContent = 'Opening Android Google account picker...';
+    // 2. Native Android APK Flow (Single-Tap Locked — Clean Spinner Only)
+    if (window._googleAuthInFlight) return;
+    window._googleAuthInFlight = true;
+    if (statusEl) statusEl.textContent = '';
     try {
       const SocialLogin = await ensureSocialLogin();
       if (!SocialLogin) {
@@ -9075,6 +9093,8 @@ if (typeof origGoResetReports === 'function') {
     } catch (err) {
       if (typeof window.setLoginLoading === 'function') window.setLoginLoading(false);
       if (statusEl) statusEl.textContent = 'Sign-in message: ' + (err && err.message ? err.message : String(err));
+    } finally {
+      setTimeout(() => { window._googleAuthInFlight = false; }, 600);
     }
   };
 })();
@@ -9301,11 +9321,14 @@ if (typeof origGoResetReports === 'function') {
 })();
 
 
-// Seamless Background Session Restore + Multi-Shade Spinning Green Avatar Ring + 1-Second Step Sync (v3.17.0)
-(function initSeamlessResumeAndAutoStepSync() {
+// Universal Back-Button Stack + Single-Tap Sign-In Lock + Zero-Popup Session Resume (v3.21.0)
+(function initBackStackAndCleanAuthResume() {
   let isRestoringSession = false;
+  let silentAuthCooldownUntil = 0;
   let activeSyncDepth = 0;
+  let lastBackExitToastAt = 0;
 
+  // 1. Multi-Shade Spinning Green Avatar Ring + Offline Greyish-Green Ring
   window.setAvatarRingSyncing = function(isSyncing) {
     const avatarBtn = document.getElementById('topAvatarBtn');
     if (!avatarBtn) return;
@@ -9333,7 +9356,6 @@ if (typeof origGoResetReports === 'function') {
     }
   }
 
-  // Wrap sync() so the multi-shade green ring spins around the avatar during every sync
   const origSync = window.sync;
   if (typeof origSync === 'function') {
     window.sync = async function() {
@@ -9346,8 +9368,28 @@ if (typeof origGoResetReports === 'function') {
     };
   }
 
+  // 2. Single-Tap Sign-In Guard (Prevents 6x Account Picker Spam)
+  const origSignIn = window.signInWithGoogle;
+  if (typeof origSignIn === 'function') {
+    window.signInWithGoogle = async function() {
+      if (window._googleAuthInFlight) return;
+      window._googleAuthInFlight = true;
+      window.setAvatarRingSyncing(true);
+      try {
+        return await origSignIn.apply(this, arguments);
+      } finally {
+        setTimeout(() => {
+          window._googleAuthInFlight = false;
+          window.setAvatarRingSyncing(false);
+        }, 1200);
+      }
+    };
+  }
+
+  // 3. Zero-Popup Background Resume (No repeated account pickers on wake)
   async function silentRefreshExpiredSession() {
-    if (isRestoringSession || !navigator.onLine) return;
+    if (isRestoringSession || window._googleAuthInFlight || !navigator.onLine) return;
+    if (Date.now() < silentAuthCooldownUntil) return;
     if (localStorage.getItem('fpKeepSignedIn') !== '1') return;
 
     const exp = Number(localStorage.getItem('fpGoogleTokenExp') || 0);
@@ -9363,11 +9405,10 @@ if (typeof origGoResetReports === 'function') {
     const isNative = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
     const plugins = (window.Capacitor && window.Capacitor.Plugins) || {};
     const SocialLogin = plugins.SocialLogin || plugins.CapacitorSocialLogin;
-
-    // On Web Browser, never auto-open a disruptive Google OAuth popup on load
     if (!isNative || !SocialLogin) return;
 
     isRestoringSession = true;
+    silentAuthCooldownUntil = Date.now() + 10 * 60 * 1000; // Cooldown 10m so picker never loops
     window.setAvatarRingSyncing(true);
     try {
       const apiBase = ['https://', 'www.', 'googleapis.com', '/auth/'].join('');
@@ -9375,7 +9416,8 @@ if (typeof origGoResetReports === 'function') {
         provider: 'google',
         options: {
           scopes: [apiBase + 'drive.file', apiBase + 'userinfo.profile', apiBase + 'userinfo.email'],
-          filterByAuthorizedAccounts: true
+          filterByAuthorizedAccounts: true,
+          autoSelectEnabled: true
         }
       });
       const result = (res && res.result) || res || {};
@@ -9388,25 +9430,110 @@ if (typeof origGoResetReports === 'function') {
         if (typeof sync === 'function') await sync();
       }
     } catch (e) {
-      // Keep cached dashboard usable without popup interruption
+      // Never pop up account chooser automatically on resume failure
     } finally {
       isRestoringSession = false;
       setTimeout(() => window.setAvatarRingSyncing(false), 450);
     }
   }
 
-  function scheduleAutoStepSync(delayMs = 1000) {
-    setTimeout(() => {
-      if (typeof syncNativeAndroidSteps === 'function') {
-        syncNativeAndroidSteps(false);
-      }
-    }, delayMs);
+  // 4. Universal Modal & View Back-Button Controller
+  function showBackToast(msg) {
+    let t = document.getElementById('fpBackExitToast');
+    if (!t) {
+      t = document.createElement('div');
+      t.id = 'fpBackExitToast';
+      t.style.cssText = 'position:fixed;bottom:26px;left:50%;transform:translateX(-50%);z-index:30000;background:rgba(15,23,42,0.94);color:#f8fafc;border:1px solid rgba(148,163,184,0.28);padding:8px 16px;border-radius:999px;font-size:12.5px;font-weight:500;box-shadow:0 10px 24px rgba(0,0,0,0.45);transition:opacity 0.2s ease;';
+      document.body.appendChild(t);
+    }
+    t.textContent = msg;
+    t.style.opacity = '1';
+    clearTimeout(t._hideTimer);
+    t._hideTimer = setTimeout(() => { t.style.opacity = '0'; }, 1800);
   }
 
-  async function handleAppWakeOrOpen() {
-    syncAvatarOfflineState();
-    await silentRefreshExpiredSession();
-    scheduleAutoStepSync(1000);
+  function isVisible(el) {
+    if (!el) return false;
+    if (el.classList && el.classList.contains('hidden')) return false;
+    const st = window.getComputedStyle(el);
+    return st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0';
+  }
+
+  window.handleUnifiedBackNavigation = function() {
+    // Priority 1: Dynamic top-level popups (Switchboard, Sleep, Error Consent)
+    const dynIds = ['fpDevSwitchboardModal', 'fpSleepEntryModal', 'errConsentModal'];
+    for (const id of dynIds) {
+      const el = document.getElementById(id);
+      if (el) { el.remove(); return true; }
+    }
+
+    // Priority 2: Multi-step sub-modals (Receipt -> Builder, Starting Point Notice -> Edit Profile)
+    const receiptModal = document.getElementById('receiptModal');
+    if (isVisible(receiptModal) && typeof closeReceipt === 'function') {
+      closeReceipt();
+      return true;
+    }
+
+    const quickTray = document.getElementById('quickCategoryTray');
+    if (quickTray && quickTray.dataset.open === '1' && typeof window.closeQuickRepeatTray === 'function') {
+      window.closeQuickRepeatTray();
+      return true;
+    }
+
+    const builderBackdrop = document.getElementById('builderModalBackdrop');
+    if (isVisible(builderBackdrop) && typeof closeBuilderModal === 'function') {
+      closeBuilderModal();
+      return true;
+    }
+
+    // Priority 3: Any other open modal backdrop/overlay
+    const modalSelectors = [
+      '#editModal', '#editLoggedModal', '#weightModal', '#profileModal',
+      '#coachModal', '#chartModal', '#caloriesViewerModal', '#aboutModal',
+      '.modal-backdrop', '[id$="ModalBackdrop"]'
+    ];
+    for (const sel of modalSelectors) {
+      const m = document.querySelector(sel);
+      if (isVisible(m)) {
+        const closeBtn = m.querySelector('[onclick*="close"], .close-btn, button[aria-label="Close"]');
+        if (closeBtn) closeBtn.click();
+        else m.classList.add('hidden');
+        return true;
+      }
+    }
+
+    // Priority 4: Settings / Sub-views -> Return to Dashboard
+    const settingsView = document.getElementById('vSettings');
+    if (isVisible(settingsView)) {
+      const dashBtn = document.querySelector('[onclick*="showView(\'vDash\')"], [onclick*="goHome"], .brand');
+      if (dashBtn) dashBtn.click();
+      return true;
+    }
+
+    // Priority 5: On Dashboard -> Press again to exit
+    const now = Date.now();
+    if (now - lastBackExitToastAt < 2000) {
+      if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App && window.Capacitor.Plugins.App.exitApp) {
+        window.Capacitor.Plugins.App.exitApp();
+      }
+      return true;
+    }
+    lastBackExitToastAt = now;
+    showBackToast('Press back again to exit');
+    return true;
+  };
+
+  if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App && typeof window.Capacitor.Plugins.App.addListener === 'function') {
+    window.Capacitor.Plugins.App.addListener('backButton', () => {
+      window.handleUnifiedBackNavigation();
+    });
+    window.Capacitor.Plugins.App.addListener('appStateChange', (state) => {
+      if (state && state.isActive) {
+        syncAvatarOfflineState();
+        silentRefreshExpiredSession();
+        setTimeout(() => { if (typeof syncNativeAndroidSteps === 'function') syncNativeAndroidSteps(false); }, 1000);
+      }
+    });
   }
 
   window.addEventListener('online', () => {
@@ -9414,23 +9541,7 @@ if (typeof origGoResetReports === 'function') {
     silentRefreshExpiredSession();
   });
   window.addEventListener('offline', syncAvatarOfflineState);
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      handleAppWakeOrOpen();
-    }
-  });
-
-  if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App && typeof window.Capacitor.Plugins.App.addListener === 'function') {
-    window.Capacitor.Plugins.App.addListener('appStateChange', (state) => {
-      if (state && state.isActive) handleAppWakeOrOpen();
-    });
-  }
-
-  document.addEventListener('DOMContentLoaded', () => {
-    syncAvatarOfflineState();
-    handleAppWakeOrOpen();
-  });
+  document.addEventListener('DOMContentLoaded', syncAvatarOfflineState);
 })();
 
 // ============================================================================
