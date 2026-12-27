@@ -1832,8 +1832,23 @@ body.light-mode .kpi-ripple {
 }
 body.modal-open-lock {
   overflow: hidden !important;
-  position: fixed !important;
-  width: 100% !important;
+  touch-action: none !important;
+}
+.modal-bg {
+  overscroll-behavior: contain !important;
+  padding: 14px !important;
+  box-sizing: border-box !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+.modal-bg > .receipt,
+.modal-bg > div {
+  max-height: 86dvh !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain !important;
+  -webkit-overflow-scrolling: touch !important;
+  touch-action: pan-y !important;
+  box-sizing: border-box !important;
 }
 .cal-expand-group {
   display: flex;
@@ -2487,8 +2502,13 @@ button.del,
     </div>
     <div class="row"><div class="col"><input id="edItem" placeholder="Title"></div></div>
     <div class="row"><div class="col"><div id="editItemsManager" style="margin:8px 0;"></div><input id="edIng" placeholder="Full Details"></div></div>
-    <div class="row"><div class="col"><input type="number" id="edCal" placeholder="Calories"></div><div class="col"><input type="number" id="edProt" placeholder="Protein (g)"></div></div>
-    <div class="row"><div class="col"><input type="number" step="0.1" id="edSat" placeholder="Sat Fat (g)"></div><div class="col"><input type="number" step="0.1" id="edTrans" placeholder="Trans Fat (g)"></div><div class="col"><input type="number" id="edChol" placeholder="Cholesterol (mg)"></div></div>
+    <div style="display:none;" aria-hidden="true">
+      <input type="number" id="edCal">
+      <input type="number" id="edProt">
+      <input type="number" step="0.1" id="edSat">
+      <input type="number" step="0.1" id="edTrans">
+      <input type="number" step="0.1" id="edChol">
+    </div>
     <button class="btn" onclick="saveEditedEntry()">Save Changes</button>
   </div>
 </div>
@@ -9327,6 +9347,7 @@ if (typeof origGoResetReports === 'function') {
   let silentAuthCooldownUntil = 0;
   let activeSyncDepth = 0;
   let lastBackExitToastAt = 0;
+  let lastBackHandledAt = 0;
 
   // 1. Multi-Shade Spinning Green Avatar Ring + Offline Greyish-Green Ring
   window.setAvatarRingSyncing = function(isSyncing) {
@@ -9459,18 +9480,49 @@ if (typeof origGoResetReports === 'function') {
     return st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0';
   }
 
+  // Automatically lock background scroll whenever any modal overlay is active on screen
+  function syncModalBodyScrollLock() {
+    const anyOpen = Boolean(
+      document.querySelector('.modal-bg:not(.hidden)') ||
+      document.getElementById('fpDevSwitchboardModal') ||
+      document.getElementById('fpSleepEntryModal') ||
+      document.getElementById('errConsentModal') ||
+      isVisible(document.getElementById('builderModalBackdrop'))
+    );
+    document.body.classList.toggle('modal-open-lock', anyOpen);
+  }
+  const modalObserver = new MutationObserver(syncModalBodyScrollLock);
+  document.addEventListener('DOMContentLoaded', () => {
+    modalObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style'] });
+    syncModalBodyScrollLock();
+  });
+
   window.handleUnifiedBackNavigation = function() {
+    const nowTs = Date.now();
+    if (nowTs - lastBackHandledAt < 350) return true;
+    lastBackHandledAt = nowTs;
+
     // Priority 1: Dynamic top-level popups (Switchboard, Sleep, Error Consent)
     const dynIds = ['fpDevSwitchboardModal', 'fpSleepEntryModal', 'errConsentModal'];
     for (const id of dynIds) {
       const el = document.getElementById(id);
-      if (el) { el.remove(); return true; }
+      if (el) { el.remove(); syncModalBodyScrollLock(); return true; }
     }
 
-    // Priority 2: Multi-step sub-modals (Receipt -> Builder, Starting Point Notice -> Edit Profile)
+    // Priority 2: Edit Logged Entry modal (#editModal)
+    const editModalEl = document.getElementById('editModal');
+    if (editModalEl && !editModalEl.classList.contains('hidden')) {
+      if (typeof closeEditModal === 'function') closeEditModal();
+      else editModalEl.classList.add('hidden');
+      syncModalBodyScrollLock();
+      return true;
+    }
+
+    // Priority 3: Multi-step sub-modals (Receipt -> Builder)
     const receiptModal = document.getElementById('receiptModal');
     if (isVisible(receiptModal) && typeof closeReceipt === 'function') {
       closeReceipt();
+      syncModalBodyScrollLock();
       return true;
     }
 
@@ -9483,57 +9535,58 @@ if (typeof origGoResetReports === 'function') {
     const builderBackdrop = document.getElementById('builderModalBackdrop');
     if (isVisible(builderBackdrop) && typeof closeBuilderModal === 'function') {
       closeBuilderModal();
+      syncModalBodyScrollLock();
       return true;
     }
 
-    // Priority 3: Any other open modal backdrop/overlay
-    const modalSelectors = [
-      '#editModal', '#editLoggedModal', '#weightModal', '#profileModal',
-      '#coachModal', '#chartModal', '#caloriesViewerModal', '#aboutModal',
-      '.modal-backdrop', '[id$="ModalBackdrop"]'
-    ];
-    for (const sel of modalSelectors) {
-      const m = document.querySelector(sel);
-      if (isVisible(m)) {
-        const closeBtn = m.querySelector('[onclick*="close"], .close-btn, button[aria-label="Close"]');
-        if (closeBtn) closeBtn.click();
-        else m.classList.add('hidden');
-        return true;
-      }
+    // Priority 4: Any open .modal-bg overlay (Weight, Profile, Coach, Chart, Calories Viewer, etc.)
+    const openModalBg = document.querySelector('.modal-bg:not(.hidden)');
+    if (openModalBg) {
+      const closeBtn = openModalBg.querySelector('button.del, [onclick*="close"], .close-btn, button[aria-label="Close"]');
+      if (closeBtn) closeBtn.click();
+      else openModalBg.classList.add('hidden');
+      syncModalBodyScrollLock();
+      return true;
     }
 
-    // Priority 4: Settings / Sub-views -> Return to Dashboard
+    // Priority 5: Settings / Sub-views -> Return to Dashboard
     const settingsView = document.getElementById('vSettings');
     if (isVisible(settingsView)) {
+      lastBackExitToastAt = 0;
       const dashBtn = document.querySelector('[onclick*="showView(\'vDash\')"], [onclick*="goHome"], .brand');
       if (dashBtn) dashBtn.click();
       return true;
     }
 
-    // Priority 5: On Dashboard -> Press again to exit
-    const now = Date.now();
-    if (now - lastBackExitToastAt < 2000) {
+    // Priority 6: On Dashboard -> Require separate tap before showing exit prompt
+    if (nowTs - lastBackExitToastAt < 2000) {
       if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App && window.Capacitor.Plugins.App.exitApp) {
         window.Capacitor.Plugins.App.exitApp();
       }
       return true;
     }
-    lastBackExitToastAt = now;
+    lastBackExitToastAt = nowTs;
     showBackToast('Press back again to exit');
     return true;
   };
 
-  if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App && typeof window.Capacitor.Plugins.App.addListener === 'function') {
-    window.Capacitor.Plugins.App.addListener('backButton', () => {
-      window.handleUnifiedBackNavigation();
-    });
-    window.Capacitor.Plugins.App.addListener('appStateChange', (state) => {
-      if (state && state.isActive) {
-        syncAvatarOfflineState();
-        silentRefreshExpiredSession();
-        setTimeout(() => { if (typeof syncNativeAndroidSteps === 'function') syncNativeAndroidSteps(false); }, 1000);
-      }
-    });
+  // Override any older backButton listener so handleUnifiedBackNavigation always controls Back
+  const CapApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
+  if (CapApp && typeof CapApp.addListener === 'function') {
+    if (typeof CapApp.removeAllListeners === 'function') {
+      CapApp.removeAllListeners().then(() => {
+        CapApp.addListener('backButton', () => window.handleUnifiedBackNavigation());
+        CapApp.addListener('appStateChange', (state) => {
+          if (state && state.isActive) {
+            syncAvatarOfflineState();
+            silentRefreshExpiredSession();
+            setTimeout(() => { if (typeof syncNativeAndroidSteps === 'function') syncNativeAndroidSteps(false); }, 1000);
+          }
+        });
+      }).catch(() => {});
+    } else {
+      CapApp.addListener('backButton', () => window.handleUnifiedBackNavigation());
+    }
   }
 
   window.addEventListener('online', () => {
