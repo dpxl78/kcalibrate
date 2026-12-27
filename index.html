@@ -9549,17 +9549,31 @@ if (typeof origGoResetReports === 'function') {
       return true;
     }
 
-    // Priority 5: Settings / Sub-views -> Return to Dashboard
+    // Priority 5: Settings / About Sub-views -> Return directly to Dashboard
     const settingsView = document.getElementById('vSettings');
-    if (isVisible(settingsView)) {
-      lastBackExitToastAt = 0;
-      const dashBtn = document.querySelector('[onclick*="showView(\'vDash\')"], [onclick*="goHome"], .brand');
-      if (dashBtn) dashBtn.click();
+    const aboutView = document.getElementById('vAbout');
+    if (isVisible(settingsView) || isVisible(aboutView)) {
+      lastBackExitToastAt = 0; // Reset exit timer so next Back press shows the prompt first
+      if (typeof go === 'function') {
+        go('vDash');
+      } else if (typeof showView === 'function') {
+        showView('vDash');
+      } else {
+        if (settingsView) settingsView.classList.add('hidden');
+        if (aboutView) aboutView.classList.add('hidden');
+        const dashView = document.getElementById('vDash');
+        if (dashView) dashView.classList.remove('hidden');
+      }
+      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+      const dashNav = document.querySelector('.nav-btn[data-v="vDash"], #navDash');
+      if (dashNav) dashNav.classList.add('active');
+      if (typeof draw === 'function') draw();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return true;
     }
 
-    // Priority 6: On Dashboard -> Require separate tap before showing exit prompt
-    if (nowTs - lastBackExitToastAt < 2000) {
+    // Priority 6: On Dashboard -> 1st Back shows toast, 2nd Back (within 2s) exits app
+    if (lastBackExitToastAt > 0 && (nowTs - lastBackExitToastAt) < 2000) {
       if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App && window.Capacitor.Plugins.App.exitApp) {
         window.Capacitor.Plugins.App.exitApp();
       }
