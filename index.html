@@ -9550,22 +9550,24 @@ if (typeof origGoResetReports === 'function') {
     }
 
     // Priority 5: Settings / About Sub-views -> Return directly to Dashboard
-    const settingsView = document.getElementById('vSettings');
+    const setAcc = document.getElementById('setAccGeneral');
+    const settingsContainer = (setAcc && setAcc.closest('[id^="v"]')) || document.getElementById('vSettings') || document.getElementById('vSet');
     const aboutView = document.getElementById('vAbout');
-    if (isVisible(settingsView) || isVisible(aboutView)) {
-      lastBackExitToastAt = 0; // Reset exit timer so next Back press shows the prompt first
+    if (isVisible(setAcc) || isVisible(settingsContainer) || isVisible(aboutView)) {
+      lastBackExitToastAt = 0;
+      const dashView = document.getElementById('vDash');
       if (typeof go === 'function') {
         go('vDash');
       } else if (typeof showView === 'function') {
         showView('vDash');
-      } else {
-        if (settingsView) settingsView.classList.add('hidden');
+      }
+      if (dashView && dashView.classList.contains('hidden')) {
+        if (settingsContainer) settingsContainer.classList.add('hidden');
         if (aboutView) aboutView.classList.add('hidden');
-        const dashView = document.getElementById('vDash');
-        if (dashView) dashView.classList.remove('hidden');
+        dashView.classList.remove('hidden');
       }
       document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-      const dashNav = document.querySelector('.nav-btn[data-v="vDash"], #navDash');
+      const dashNav = document.querySelector('.nav-btn[data-v="vDash"], #navDash, [onclick*="vDash"]');
       if (dashNav) dashNav.classList.add('active');
       if (typeof draw === 'function') draw();
       window.scrollTo({ top: 0, behavior: 'smooth' });
