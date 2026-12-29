@@ -3279,41 +3279,10 @@ async function gFetch(url, opts = {}, _retried = false) {
   if (!res.ok) {
     if (res.status === 401 && !_retried) {
       try {
-        if (!window._googleRefreshPromise) {
-          window._googleRefreshPromise = (async () => {
-            const isNative = Boolean(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
-            const plugins = (window.Capacitor && window.Capacitor.Plugins) || {};
-            const SocialLogin = plugins.SocialLogin || plugins.CapacitorSocialLogin;
-            if (isNative && SocialLogin) {
-              const webId = (typeof GOOGLE_CLIENT_ID !== 'undefined' && GOOGLE_CLIENT_ID)
-                ? GOOGLE_CLIENT_ID
-                : 'https://googleusercontent.com';
-              await SocialLogin.initialize({
-                google: { webClientId: webId, mode: 'online', filterByAuthorizedAccounts: true }
-              });
-              const apiBase = ['https://', 'www.', 'googleapis.com', '/auth/'].join('');
-              const reRes = await SocialLogin.login({
-                provider: 'google',
-                options: { scopes: [apiBase + 'drive.file', apiBase + 'userinfo.profile', apiBase + 'userinfo.email'] }
-              });
-              const rObj = (reRes && reRes.result) || reRes || {};
-              const tObj = rObj.accessToken || {};
-              const freshTok = typeof tObj === 'string' ? tObj : (tObj.token || rObj.token || '');
-              if (freshTok) {
-                googleAccessToken = freshTok;
-                localStorage.setItem('fpGoogleToken', freshTok);
-                localStorage.setItem('fpGoogleTokenExp', String(Date.now() + 3500 * 1000));
-                return freshTok;
-              }
-            } else if (typeof signInWithGoogle === 'function') {
-              await signInWithGoogle('none', true);
-              return googleAccessToken || '';
-            }
-            return '';
-          })().finally(() => { window._googleRefreshPromise = null; });
+        if (typeof window.silentRefreshExpiredSession === 'function') {
+          await window.silentRefreshExpiredSession(true);
+          if (googleAccessToken) return gFetch(url, opts, true);
         }
-        const newTok = await window._googleRefreshPromise;
-        if (newTok) return gFetch(url, opts, true);
       } catch (e) {}
     }
     const msg = (data && data.error && data.error.message) ? data.error.message : ('HTTP ' + res.status);
@@ -4508,14 +4477,24 @@ function renderDropdown() {
     title.textContent = '[' + m.src + '] ' + m.name + ' — ' + m.cal + ' kcal' + (m.type === 'Food' ? ', ' + m.prot + 'g' : '');
     txt.appendChild(title);
     if (m.ing) { txt.appendChild(document.createElement('br')); const sub = document.createElement('small'); sub.style.color = 'var(--muted)'; sub.textContent = m.ing; txt.appendChild(sub); }
-    const defaultLabel = m.type === 'Exercise' ? '+ Add to Workout' : '+ Add to Meal';
-    const bAdd = document.createElement('button'); bAdd.className = 'btn'; bAdd.textContent = defaultLabel;
-    bAdd.style.cssText = 'width:auto;padding:7px 13px;font-size:13px;';
-    bAdd.onclick = () => {
+    const defaultLabel = '+ Add';
+    const bAdd = document.createElement('button');
+    bAdd.type = 'button';
+    bAdd.className = 'btn';
+    bAdd.textContent = defaultLabel;
+    bAdd.style.cssText = 'width:auto !important;min-width:68px;padding:7px 13px !important;font-size:13px !important;font-weight:700 !important;background:var(--emerald,#10b981) !important;color:#ffffff !important;border:none !important;flex-shrink:0;';
+    bAdd.onpointerdown = (ev) => { ev.stopPropagation(); };
+    bAdd.onclick = (ev) => {
+      ev.stopPropagation();
+      if (typeof window.closeQuickRepeatTray === 'function') window.closeQuickRepeatTray();
       const typed = document.getElementById('q').value.trim();
       if (typed) saveSearchTerm(typed);
-      addToTray(m); bAdd.classList.remove('pop-anim'); void bAdd.offsetWidth; bAdd.classList.add('pop-anim');
-      bAdd.textContent = '✓ Added'; setTimeout(() => { bAdd.textContent = defaultLabel; }, 500);
+      addToTray(m);
+      bAdd.classList.remove('pop-anim');
+      void bAdd.offsetWidth;
+      bAdd.classList.add('pop-anim');
+      bAdd.textContent = '✓ Added';
+      setTimeout(() => { bAdd.textContent = defaultLabel; }, 650);
     };
     div.append(txt, bAdd); box.appendChild(div);
   });
@@ -8354,14 +8333,14 @@ if (typeof origGoResetReports === 'function') {
   };
 }
 
-// Smoothly retract Android keyboard when tapping outside any input or search bar
+// Smoothly retract Android keyboard when tapping outside search/results (keeps keyboard open when tapping + Add)
 (function initTapAwayKeyboardDismiss() {
   document.addEventListener('pointerdown', (e) => {
     const active = document.activeElement;
     if (!active) return;
     const tag = (active.tagName || '').toUpperCase();
     if (tag !== 'INPUT' && tag !== 'TEXTAREA' && !active.isContentEditable) return;
-    if (e.target && e.target.closest('input, textarea, select, [contenteditable="true"], #qClearBtn')) return;
+    if (e.target && e.target.closest('input, textarea, select, [contenteditable="true"], #qClearBtn, #res')) return;
     requestAnimationFrame(() => active.blur());
   }, { passive: true });
 })();
@@ -8408,13 +8387,8 @@ if (typeof origGoResetReports === 'function') {
           }
         });
         resBox.querySelectorAll('button').forEach(btn => {
-          btn.style.fontWeight = '300';
-          const bTxt = (btn.textContent || '').trim();
-          if (/^\+?\s*Add\b/i.test(bTxt) && bTxt !== '+ Add') {
-            btn.textContent = '+ Add';
-          } else if (/Added/i.test(bTxt) && bTxt !== 'Added') {
-            btn.textContent = 'Added';
-          }
+          btn.style.setProperty('background', 'var(--emerald, #10b981)', 'important');
+          btn.style.setProperty('color', '#ffffff', 'important');
         });
       } finally {
         resObs.observe(resBox, { childList: true, subtree: true });
@@ -9119,75 +9093,6 @@ if (typeof origGoResetReports === 'function') {
   };
 })();
 
-// Native Android Hardware/Gesture Back-Button Handler (Settings/Modals -> Dashboard -> Press Back Again to Exit)
-(function initNativeAndroidBackHandler() {
-  if (!window.Capacitor || !window.Capacitor.isNativePlatform || !window.Capacitor.isNativePlatform()) return;
-
-  let lastBackPress = 0;
-  function showExitToast(msg) {
-    let t = document.getElementById('androidBackToast');
-    if (!t) {
-      t = document.createElement('div');
-      t.id = 'androidBackToast';
-      t.style.cssText = 'position:fixed;bottom:28px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,0.94);color:#f8fafc;border:1px solid rgba(148,163,184,0.28);padding:10px 18px;border-radius:999px;font-size:13px;font-weight:600;z-index:30000;box-shadow:0 8px 24px rgba(0,0,0,0.35);transition:opacity 0.2s ease;pointer-events:none;';
-      document.body.appendChild(t);
-    }
-    t.textContent = msg;
-    t.style.opacity = '1';
-    clearTimeout(window._androidBackToastTimer);
-    window._androidBackToastTimer = setTimeout(() => { t.style.opacity = '0'; }, 1800);
-  }
-
-  function bindBackListener() {
-    const AppPlugin = window.Capacitor.Plugins && window.Capacitor.Plugins.App;
-    if (!AppPlugin || typeof AppPlugin.addListener !== 'function') return false;
-
-    AppPlugin.addListener('backButton', () => {
-      // 1. If on Login screen, minimize/exit cleanly
-      const vLogin = document.getElementById('vLogin');
-      if (vLogin && !vLogin.classList.contains('hidden')) {
-        if (typeof AppPlugin.exitApp === 'function') AppPlugin.exitApp();
-        return;
-      }
-
-      // 2. Close any open modal or builder sheet first
-      const builder = document.getElementById('builderModalBackdrop');
-      if (builder && builder.classList.contains('open')) {
-        if (typeof closeBuilderModal === 'function') closeBuilderModal();
-        return;
-      }
-      const openModal = document.querySelector('.fp-center-modal:not(.hidden)');
-      if (openModal) {
-        openModal.classList.add('hidden');
-        return;
-      }
-
-      // 3. If on Settings (#vSet), Info (#vInfo), or Add (#vAdd), return to Dashboard
-      const vSet = document.getElementById('vSet');
-      const vInfo = document.getElementById('vInfo');
-      const onSubView = (vSet && !vSet.classList.contains('hidden')) || (vInfo && !vInfo.classList.contains('hidden'));
-      if (onSubView && typeof go === 'function') {
-        go('dash');
-        return;
-      }
-
-      // 4. On Dashboard: double-back within 2s to exit
-      const now = Date.now();
-      if (now - lastBackPress < 2000) {
-        if (typeof AppPlugin.exitApp === 'function') AppPlugin.exitApp();
-      } else {
-        lastBackPress = now;
-        showExitToast('Press back again to exit');
-      }
-    });
-    return true;
-  }
-
-  if (!bindBackListener()) {
-    setTimeout(bindBackListener, 800);
-  }
-})();
-
 // Gentle radial tap ripple from exact touch/click point on .kpi cards
 (function initKpiCardRipples() {
   document.addEventListener('pointerdown', (e) => {
@@ -9407,8 +9312,9 @@ if (typeof origGoResetReports === 'function') {
     };
   }
 
-  // 3. Zero-Popup Background Resume (No repeated account pickers on wake)
-  async function silentRefreshExpiredSession() {
+  // 3. Single-Flight Silent Background Session Restore (Auto-selects previous account once, never double-pops)
+  window.silentRefreshExpiredSession = async function(skipSyncAfter = false) {
+    if (window._googleRefreshPromise) return window._googleRefreshPromise;
     if (isRestoringSession || window._googleAuthInFlight || !navigator.onLine) return;
     if (Date.now() < silentAuthCooldownUntil) return;
     if (localStorage.getItem('fpKeepSignedIn') !== '1') return;
@@ -9419,7 +9325,7 @@ if (typeof origGoResetReports === 'function') {
       exp > Date.now() + 120000
     );
     if (tokenStillFresh) {
-      if (typeof sync === 'function') sync();
+      if (!skipSyncAfter && typeof sync === 'function') sync();
       return;
     }
 
@@ -9429,34 +9335,51 @@ if (typeof origGoResetReports === 'function') {
     if (!isNative || !SocialLogin) return;
 
     isRestoringSession = true;
-    silentAuthCooldownUntil = Date.now() + 10 * 60 * 1000; // Cooldown 10m so picker never loops
+    silentAuthCooldownUntil = Date.now() + 10 * 60 * 1000;
     window.setAvatarRingSyncing(true);
-    try {
-      const apiBase = ['https://', 'www.', 'googleapis.com', '/auth/'].join('');
-      const res = await SocialLogin.login({
-        provider: 'google',
-        options: {
-          scopes: [apiBase + 'drive.file', apiBase + 'userinfo.profile', apiBase + 'userinfo.email'],
-          filterByAuthorizedAccounts: true,
-          autoSelectEnabled: true
+
+    window._googleRefreshPromise = (async () => {
+      try {
+        const webId = (typeof GOOGLE_CLIENT_ID !== 'undefined' && GOOGLE_CLIENT_ID)
+          ? GOOGLE_CLIENT_ID
+          : 'https://googleusercontent.com';
+        await SocialLogin.initialize({
+          google: {
+            webClientId: webId,
+            clientId: webId,
+            mode: 'online',
+            filterByAuthorizedAccounts: true,
+            autoSelectEnabled: true
+          }
+        });
+        const apiBase = ['https://', 'www.', 'googleapis.com', '/auth/'].join('');
+        const res = await SocialLogin.login({
+          provider: 'google',
+          options: {
+            scopes: [apiBase + 'drive.file', apiBase + 'userinfo.profile', apiBase + 'userinfo.email'],
+            filterByAuthorizedAccounts: true,
+            autoSelectEnabled: true
+          }
+        });
+        const result = (res && res.result) || res || {};
+        const tokenObj = result.accessToken || {};
+        const token = typeof tokenObj === 'string' ? tokenObj : (tokenObj.token || result.token || '');
+        if (token) {
+          if (typeof googleAccessToken !== 'undefined') googleAccessToken = token;
+          localStorage.setItem('fpGoogleToken', token);
+          localStorage.setItem('fpGoogleTokenExp', String(Date.now() + 3500 * 1000));
+          if (!skipSyncAfter && typeof sync === 'function') await sync();
         }
-      });
-      const result = (res && res.result) || res || {};
-      const tokenObj = result.accessToken || {};
-      const token = typeof tokenObj === 'string' ? tokenObj : (tokenObj.token || result.token || '');
-      if (token) {
-        if (typeof googleAccessToken !== 'undefined') googleAccessToken = token;
-        localStorage.setItem('fpGoogleToken', token);
-        localStorage.setItem('fpGoogleTokenExp', String(Date.now() + 3500 * 1000));
-        if (typeof sync === 'function') await sync();
+      } catch (e) {
+      } finally {
+        isRestoringSession = false;
+        window._googleRefreshPromise = null;
+        setTimeout(() => window.setAvatarRingSyncing(false), 450);
       }
-    } catch (e) {
-      // Never pop up account chooser automatically on resume failure
-    } finally {
-      isRestoringSession = false;
-      setTimeout(() => window.setAvatarRingSyncing(false), 450);
-    }
-  }
+    })();
+
+    return window._googleRefreshPromise;
+  };
 
   // 4. Universal Modal & View Back-Button Controller
   function showBackToast(msg) {
@@ -9586,23 +9509,17 @@ if (typeof origGoResetReports === 'function') {
     return true;
   };
 
-  // Override any older backButton listener so handleUnifiedBackNavigation always controls Back
+  // Register unified backButton & appStateChange synchronously (no removeAllListeners race)
   const CapApp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
   if (CapApp && typeof CapApp.addListener === 'function') {
-    if (typeof CapApp.removeAllListeners === 'function') {
-      CapApp.removeAllListeners().then(() => {
-        CapApp.addListener('backButton', () => window.handleUnifiedBackNavigation());
-        CapApp.addListener('appStateChange', (state) => {
-          if (state && state.isActive) {
-            syncAvatarOfflineState();
-            silentRefreshExpiredSession();
-            setTimeout(() => { if (typeof syncNativeAndroidSteps === 'function') syncNativeAndroidSteps(false); }, 1000);
-          }
-        });
-      }).catch(() => {});
-    } else {
-      CapApp.addListener('backButton', () => window.handleUnifiedBackNavigation());
-    }
+    CapApp.addListener('backButton', () => window.handleUnifiedBackNavigation());
+    CapApp.addListener('appStateChange', (state) => {
+      if (state && state.isActive) {
+        syncAvatarOfflineState();
+        window.silentRefreshExpiredSession(false);
+        setTimeout(() => { if (typeof syncNativeAndroidSteps === 'function') syncNativeAndroidSteps(false); }, 1000);
+      }
+    });
   }
 
   window.addEventListener('online', () => {
