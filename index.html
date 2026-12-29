@@ -9472,27 +9472,23 @@ if (typeof origGoResetReports === 'function') {
       return true;
     }
 
-    // Priority 5: Settings / About Sub-views -> Return directly to Dashboard
-    const setAcc = document.getElementById('setAccGeneral');
-    const settingsContainer = (setAcc && setAcc.closest('[id^="v"]')) || document.getElementById('vSettings') || document.getElementById('vSet');
-    const aboutView = document.getElementById('vAbout');
-    if (isVisible(setAcc) || isVisible(settingsContainer) || isVisible(aboutView)) {
+    // Priority 5: Settings (#vSet) / About (#vInfo) -> Return directly to Dashboard ('dash')
+    const vSetEl = document.getElementById('vSet');
+    const vInfoEl = document.getElementById('vInfo');
+    const isOnSubView = Boolean(
+      (vSetEl && !vSetEl.classList.contains('hidden')) ||
+      (vInfoEl && !vInfoEl.classList.contains('hidden'))
+    );
+    if (isOnSubView) {
       lastBackExitToastAt = 0;
-      const dashView = document.getElementById('vDash');
       if (typeof go === 'function') {
-        go('vDash');
-      } else if (typeof showView === 'function') {
-        showView('vDash');
+        go('dash');
+      } else {
+        if (vSetEl) vSetEl.classList.add('hidden');
+        if (vInfoEl) vInfoEl.classList.add('hidden');
+        const dashView = document.getElementById('vDash');
+        if (dashView) dashView.classList.remove('hidden');
       }
-      if (dashView && dashView.classList.contains('hidden')) {
-        if (settingsContainer) settingsContainer.classList.add('hidden');
-        if (aboutView) aboutView.classList.add('hidden');
-        dashView.classList.remove('hidden');
-      }
-      document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-      const dashNav = document.querySelector('.nav-btn[data-v="vDash"], #navDash, [onclick*="vDash"]');
-      if (dashNav) dashNav.classList.add('active');
-      if (typeof draw === 'function') draw();
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return true;
     }
